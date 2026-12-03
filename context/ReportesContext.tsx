@@ -12,7 +12,6 @@ import {
 
 import { ErrorApi, postJson } from "@/lib/api-cliente";
 import type { NuevoReporteInput, Reporte } from "@/lib/types";
-import { normalizarTicket } from "@/lib/validaciones";
 
 export type CodigoFallo =
   | "duplicado"
@@ -34,8 +33,12 @@ interface ReportesContextValue {
   hidratado: boolean;
   /** Envía el reporte a la API, que valida reglas, ticket y persistencia. */
   registrarReporte: (data: NuevoReporteInput) => Promise<ResultadoRegistro>;
-  /** Consulta protegida por ticket + cédula. */
-  buscarReporte: (ticket: string, ci: string) => Promise<Reporte | null>;
+  /** Consulta todos los tickets de una cédula y correo ya verificados con TOTP. */
+  buscarReportes: (
+    ci: string,
+    correo: string,
+    verificacionToken: string,
+  ) => Promise<Reporte[]>;
 }
 
 const ReportesContext = createContext<ReportesContextValue | null>(null);
@@ -74,18 +77,26 @@ export function ReportesProvider({ children }: { children: ReactNode }) {
     [],
   );
 
-  const buscarReporte = useCallback(
-    async (ticket: string, ci: string): Promise<Reporte | null> => {
+  const buscarReportes = useCallback(
+    async (
+      ci: string,
+      correo: string,
+      verificacionToken: string,
+    ): Promise<Reporte[]> => {
       try {
-        const { reporte } = await postJson<{ reporte: Reporte }>(
+        const { reportes } = await postJson<{ reportes: Reporte[] }>(
           "/api/reportes/consultar",
-          { ticket: normalizarTicket(ticket), ci: ci.trim() },
+          {
+            ci: ci.trim(),
+            correo: correo.trim().toLowerCase(),
+            verificacionToken,
+          },
         );
 
-        return reporte;
+        return reportes;
       } catch (error) {
         if (error instanceof ErrorApi && error.codigo === "no_encontrado") {
-          return null;
+          return [];
         }
 
         throw error;
@@ -99,9 +110,9 @@ export function ReportesProvider({ children }: { children: ReactNode }) {
       reportes,
       hidratado,
       registrarReporte,
-      buscarReporte,
+      buscarReportes,
     }),
-    [reportes, hidratado, registrarReporte, buscarReporte],
+    [reportes, hidratado, registrarReporte, buscarReportes],
   );
 
   return (

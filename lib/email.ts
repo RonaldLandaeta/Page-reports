@@ -146,7 +146,7 @@ export async function enviarConfirmacionReporte(
     `Tipo de error: ${getTipoErrorLabel(reporte.tipo_error)}${reporte.tipoErrorDetalle ? ` — ${reporte.tipoErrorDetalle}` : ""}`,
     `Estado inicial: pendiente de revisión`,
     "",
-    "Guarda el ticket. Lo necesitarás junto con tu cédula para consultar el estado.",
+    "Guarda el ticket. Para consultarlo junto a tus demás reportes, entra con tu cédula, tu correo y el código de tu app de autenticación.",
   ].join("\n");
 
   const html = `
@@ -165,7 +165,7 @@ export async function enviarConfirmacionReporte(
         <tr><td style="padding:6px 0;color:#64748b">Estado</td><td style="padding:6px 0;text-align:right;font-weight:600">Pendiente de revisión</td></tr>
       </table>
       <p style="font-size:13px;line-height:20px;color:#64748b;margin:20px 0 0">
-        Guarda este ticket. Junto con tu cédula te permitirá consultar el estado del reporte.
+        Guarda este ticket. Para verlo junto a tus demás reportes, consulta con tu cédula, tu correo y el código de tu app de autenticación.
       </p>
     </div>
   `;

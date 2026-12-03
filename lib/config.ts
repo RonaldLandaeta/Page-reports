@@ -22,11 +22,11 @@ export const CONFIG = {
    * elige cuántas necesita; esto solo evita valores absurdos.
    */
   maxCedulasPorCodigoEnrolamiento: 10_000,
-  /** Consultas fallidas (ticket + cédula) permitidas por IP en la ventana. */
+  /** Consultas fallidas (cédula + correo) permitidas por IP en la ventana. */
   maxConsultasFallidasPorIp: 10,
   /**
    * Consultas fallidas permitidas para una misma cédula en la ventana. Evita
-   * que muchas IP rotativas prueben tickets contra una cédula concreta.
+   * que muchas IP rotativas prueben correos contra una cédula concreta.
    */
   maxConsultasFallidasPorCedula: 20,
   ventanaConsultasMinutos: 15,

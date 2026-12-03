@@ -10,7 +10,7 @@ export const metadata: Metadata = {
     template: "%s | Horarios Académicos",
   },
   description:
-    "Reporta errores en tu horario de clases y consulta el estado con tu ticket.",
+    "Reporta errores en tu horario de clases y consulta todos tus tickets con tu cédula y correo institucional.",
 };
 
 /**

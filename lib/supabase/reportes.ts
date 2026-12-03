@@ -9,6 +9,7 @@ import { obtenerSupabaseAdmin } from "@/lib/supabase/admin";
 import type { FilaEventoDb, FilaReporteDb } from "@/lib/supabase/types";
 import type {
   EventoReporte,
+  NotaReporte,
   PerfilAlumno,
   Reporte,
   TipoError,
@@ -425,65 +426,120 @@ async function crearReporteDeRespaldo(
   };
 }
 
-/** Busca por ticket + cédula (ambos datos deben venir validados por la API). */
-export async function buscarReporteEnDb(
-  ticket?: string | null,
-  ci?: string | null,
-): Promise<Reporte | null> {
-  const ticketNormalizado = ticket?.trim().toUpperCase() ?? "";
-  const ciNormalizada = ci?.trim() ?? "";
+const REPORTES_POR_PAGINA = 1_000;
 
-  if (!ticketNormalizado && !ciNormalizada) return null;
+/**
+ * Nota del último cambio a «Resuelto» de cada reporte. Las demás notas son
+ * internas. `estado_anterior` nulo = eventos automáticos (creación, historial
+ * reconstruido): esos no cuentan como nota del equipo.
+ */
+async function cargarUltimasNotasResolucion(
+  ids: string[],
+): Promise<Map<string, NotaReporte>> {
+  const mapa = new Map<string, NotaReporte>();
+  if (ids.length === 0) return mapa;
 
-  let consulta = obtenerSupabaseAdmin()
-    .from("reportes")
-    .select(CAMPOS_PUBLICOS);
+  for (let inicio = 0; inicio < ids.length; inicio += 100) {
+    const lote = ids.slice(inicio, inicio + 100);
 
-  if (ticketNormalizado) consulta = consulta.eq("ticket", ticketNormalizado);
-  if (ciNormalizada) consulta = consulta.eq("ci", ciNormalizada);
+    for (
+      let desde = 0;
+      desde < MAX_EVENTOS_POR_LOTE;
+      desde += EVENTOS_POR_PAGINA
+    ) {
+      const { data, error } = await obtenerSupabaseAdmin()
+        .from("reporte_eventos")
+        .select("reporte_id,nota,creado_en")
+        .in("reporte_id", lote)
+        .eq("estado_nuevo", "resuelto")
+        .not("estado_anterior", "is", null)
+        .order("id", { ascending: false })
+        .range(desde, desde + EVENTOS_POR_PAGINA - 1);
 
-  const { data, error } = await consulta
-    .order("creado_en", { ascending: false })
-    .limit(1)
-    .maybeSingle();
-
-  if (error || !data) {
-    if (error) console.error("[supabase/reportes] consulta falló:", error);
-    return null;
-  }
-
-  const reporte = mapearReporte(data);
-
-  // El alumno solo ve la nota del último cambio a «Resuelto». Las demás notas
-  // son internas. Si el ticket no está resuelto no hace falta consultar nada.
-  if (reporte.estado !== "resuelto") return reporte;
-
-  // `estado_anterior` nulo = eventos automáticos (creación, historial
-  // reconstruido). Si el último cambio a «Resuelto» no trae nota no se cae a
-  // una nota vieja: ese ticket se muestra resuelto sin nota.
-  const { data: evento, error: errorEvento } = await obtenerSupabaseAdmin()
-    .from("reporte_eventos")
-    .select("nota,creado_en")
-    .eq("reporte_id", data.id)
-    .eq("estado_nuevo", "resuelto")
-    .not("estado_anterior", "is", null)
-    .order("id", { ascending: false })
-    .limit(1)
-    .maybeSingle();
-
-  if (errorEvento) {
-    // La consulta del estado no debe fallar solo porque falta la nota.
-    console.error(
-      "[supabase/reportes] no se pudo leer la nota de resolución:",
-      errorEvento,
-    );
-    return reporte;
-  }
-
-  return evento?.nota
-    ? {
-        ...reporte,
-        ultimaNota: { nota: evento.nota, creadoEn: evento.creado_en },
+      if (error) {
+        // La consulta de los reportes no debe fallar solo porque falta la nota.
+        console.error(
+          "[supabase/reportes] no se pudo leer la nota de resolución:",
+          error,
+        );
+        return mapa;
       }
-    : reporte;
+
+      for (const fila of data ?? []) {
+        // Orden descendente por id: la primera nota que aparece es la última.
+        if (fila.nota && !mapa.has(fila.reporte_id)) {
+          mapa.set(fila.reporte_id, {
+            nota: fila.nota,
+            creadoEn: fila.creado_en,
+          });
+        }
+      }
+
+      if ((data?.length ?? 0) < EVENTOS_POR_PAGINA) break;
+    }
+  }
+
+  return mapa;
+}
+
+/**
+ * Busca todos los reportes de una cédula, siempre que el correo indicado
+ * pertenezca a alguno de ellos. Ambos datos deben venir validados por la API
+ * (token TOTP con esa cédula y ese correo). El correo se usa como prueba de
+ * contacto; una vez confirmado se muestran todos los tickets de la cédula,
+ * aunque alguno se haya enviado antes con otro correo de contacto.
+ */
+export async function buscarReportesEnDb(
+  ci: string,
+  correo: string,
+): Promise<Reporte[]> {
+  const ciNormalizada = ci.trim();
+  const correoNormalizado = correo.trim().toLowerCase();
+
+  const filas: FilaReporteDb[] = [];
+
+  for (
+    let desde = 0;
+    desde < MAX_EVENTOS_POR_LOTE;
+    desde += REPORTES_POR_PAGINA
+  ) {
+    const { data, error } = await obtenerSupabaseAdmin()
+      .from("reportes")
+      .select(CAMPOS_PUBLICOS)
+      .eq("ci", ciNormalizada)
+      .order("creado_en", { ascending: false })
+      .range(desde, desde + REPORTES_POR_PAGINA - 1);
+
+    if (error) {
+      console.error("[supabase/reportes] consulta por cédula falló:", error);
+      throw new Error("No se pudieron consultar los reportes.");
+    }
+
+    filas.push(...(data ?? []));
+
+    if ((data?.length ?? 0) < REPORTES_POR_PAGINA) break;
+  }
+
+  const reportes = filas.map(mapearReporte);
+
+  // Sin un reporte con ese correo no hay vínculo que confirmar: no mostramos
+  // tickets de la cédula a quien solo acertó la cédula.
+  const correoVinculado = reportes.some(
+    (reporte) => reporte.correo.toLowerCase() === correoNormalizado,
+  );
+
+  if (!correoVinculado) return [];
+
+  const resueltos = reportes.filter((reporte) => reporte.estado === "resuelto");
+
+  if (resueltos.length === 0) return reportes;
+
+  const notas = await cargarUltimasNotasResolucion(
+    resueltos.map((reporte) => reporte.id),
+  );
+
+  return reportes.map((reporte) => {
+    const nota = notas.get(reporte.id);
+    return nota ? { ...reporte, ultimaNota: nota } : reporte;
+  });
 }

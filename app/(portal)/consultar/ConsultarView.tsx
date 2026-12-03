@@ -1,28 +1,34 @@
 "use client";
 
 import Link from "next/link";
-import { useState, type FormEvent, type ReactNode } from "react";
+import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 
+import {
+  VerificacionTotp,
+  type VerificacionAprobada,
+} from "@/components/VerificacionTotp";
 import {
   AlertIcon,
   ArrowRightIcon,
   ChatIcon,
   ClockIcon,
   DocumentIcon,
+  InboxIcon,
   MailIcon,
   SearchIcon,
   ShieldIcon,
 } from "@/components/icons";
 import { useReportes } from "@/context/ReportesContext";
+import { ErrorApi } from "@/lib/api-cliente";
 import { getEstadoReporteLabel, getTipoErrorLabel } from "@/lib/catalogos";
 import type { EstadoReporte, Reporte } from "@/lib/types";
 import {
   CEDULA_MAX_DIGITOS,
   CEDULA_MIN_DIGITOS,
-  TICKET_MAX_LONGITUD,
   esCedulaValida,
-  esTicketValido,
-  normalizarTicket,
+  esCorreoInstitucional,
+  esCorreoValido,
+  mensajeCorreoInstitucional,
 } from "@/lib/validaciones";
 
 const ESTILOS_ESTADO: Record<EstadoReporte, string> = {
@@ -37,10 +43,11 @@ const formatoFecha = new Intl.DateTimeFormat("es-VE", {
 });
 
 interface ErroresConsulta {
-  ticket?: string;
   ci?: string;
-  general?: string;
+  correo?: string;
 }
+
+type Paso = "datos" | "verificar";
 
 function Dato({
   etiqueta,
@@ -57,42 +64,164 @@ function Dato({
   );
 }
 
+function TarjetaReporte({ reporte }: { reporte: Reporte }) {
+  return (
+    <article className="animate-fade-in overflow-hidden rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-sm">
+      <div className="flex flex-col gap-3 border-b border-slate-100 dark:border-slate-800 bg-slate-50/80 dark:bg-slate-800/60 px-5 py-4 sm:flex-row sm:items-center sm:justify-between">
+        <div className="flex items-center gap-3">
+          <span className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-indigo-600 text-white shadow-sm">
+            <DocumentIcon className="size-5" />
+          </span>
+          <div>
+            <p className="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+              Ticket
+            </p>
+            <h3 className="font-mono text-lg font-semibold tracking-wider text-slate-900 dark:text-slate-100">
+              {reporte.ticket}
+            </h3>
+          </div>
+        </div>
+
+        <span
+          className={`inline-flex w-fit items-center rounded-full border px-3 py-1 text-xs font-semibold ${ESTILOS_ESTADO[reporte.estado]}`}
+        >
+          {getEstadoReporteLabel(reporte.estado)}
+        </span>
+      </div>
+
+      <dl className="grid gap-5 px-5 py-5 sm:grid-cols-2">
+        <Dato etiqueta="Materia">
+          {reporte.materiaNombre}
+          <span className="mt-0.5 block text-xs font-normal text-slate-500 dark:text-slate-400">
+            NRC {reporte.nrc} · {reporte.materiaCodigo}
+          </span>
+        </Dato>
+        <Dato etiqueta="Tipo de error">
+          {getTipoErrorLabel(reporte.tipo_error)}
+          {reporte.tipoErrorDetalle && (
+            <span className="mt-0.5 block break-words text-xs font-normal text-slate-500 dark:text-slate-400">
+              {reporte.tipoErrorDetalle}
+            </span>
+          )}
+        </Dato>
+        <Dato etiqueta="Fecha de registro">
+          {formatoFecha.format(new Date(reporte.creadoEn))}
+        </Dato>
+        <Dato etiqueta="Reportado por">
+          {reporte.nombre}
+          <span className="mt-0.5 block text-xs font-normal text-slate-500 dark:text-slate-400">
+            CI {reporte.ci}
+          </span>
+        </Dato>
+      </dl>
+
+      {reporte.ultimaNota && (
+        <div className="border-t border-slate-100 dark:border-slate-800 px-5 py-4">
+          <div className="rounded-xl border border-indigo-100 bg-indigo-50/70 px-4 py-3 dark:border-indigo-500/30 dark:bg-indigo-500/10">
+            <p className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-indigo-700 dark:text-indigo-300">
+              <ChatIcon className="size-3.5" />
+              Nota del equipo
+            </p>
+            <p className="mt-1 whitespace-pre-wrap break-words text-sm leading-6 text-slate-800 dark:text-slate-100">
+              {reporte.ultimaNota.nota}
+            </p>
+            <p className="mt-1.5 text-xs text-slate-500 dark:text-slate-400">
+              Resuelto el {formatoFecha.format(new Date(reporte.ultimaNota.creadoEn))}
+            </p>
+          </div>
+        </div>
+      )}
+
+      <div className="border-t border-slate-100 dark:border-slate-800 px-5 py-4">
+        <p className="text-xs font-medium text-slate-500 dark:text-slate-400">Motivo</p>
+        <p className="mt-1 whitespace-pre-wrap break-words text-sm leading-6 text-slate-700 dark:text-slate-300">
+          {reporte.motivo}
+        </p>
+      </div>
+    </article>
+  );
+}
+
 export function ConsultarView() {
-  const { buscarReporte } = useReportes();
+  const { buscarReportes } = useReportes();
 
-  const [ticket, setTicket] = useState("");
+  const [paso, setPaso] = useState<Paso>("datos");
   const [ci, setCi] = useState("");
+  const [correo, setCorreo] = useState("");
   const [errores, setErrores] = useState<ErroresConsulta>({});
-  const [reporte, setReporte] = useState<Reporte | null>(null);
+  const [verificacion, setVerificacion] =
+    useState<VerificacionAprobada | null>(null);
+  const [rondaVerificacion, setRondaVerificacion] = useState(0);
+  const [reportes, setReportes] = useState<Reporte[] | null>(null);
   const [consultando, setConsultando] = useState(false);
+  const [errorGeneral, setErrorGeneral] = useState<string | null>(null);
 
-  function limpiarError(campo: "ticket" | "ci") {
+  // Cuando la verificación TOTP se aprueba, se cargan todos los tickets.
+  useEffect(() => {
+    if (!verificacion) {
+      setReportes(null);
+      setConsultando(false);
+      return;
+    }
+
+    let vigente = true;
+
+    setConsultando(true);
+    setErrorGeneral(null);
+    setReportes(null);
+
+    buscarReportes(verificacion.ci, verificacion.correo, verificacion.token)
+      .then((lista) => {
+        if (vigente) setReportes(lista);
+      })
+      .catch((error) => {
+        if (!vigente) return;
+
+        if (error instanceof ErrorApi && error.codigo === "verificacion") {
+          setVerificacion(null);
+          setRondaVerificacion((ronda) => ronda + 1);
+        }
+
+        setErrorGeneral(
+          error instanceof Error
+            ? error.message
+            : "No pudimos consultar tus reportes. Intenta de nuevo en unos segundos.",
+        );
+      })
+      .finally(() => {
+        if (vigente) setConsultando(false);
+      });
+
+    return () => {
+      vigente = false;
+    };
+  }, [verificacion, buscarReportes]);
+
+  function limpiarError(campo: "ci" | "correo") {
     setErrores((previos) => {
       const siguientes = { ...previos };
       delete siguientes[campo];
-      delete siguientes.general;
       return siguientes;
     });
   }
 
-  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
+  function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-
-    if (consultando) return;
 
     const nuevosErrores: ErroresConsulta = {};
 
-    if (!esTicketValido(ticket)) {
-      nuevosErrores.ticket =
-        "Ingresa un ticket válido con formato TK-1234567 (7 dígitos).";
+    if (!esCedulaValida(ci)) {
+      nuevosErrores.ci = `Ingresa la cédula de ${CEDULA_MIN_DIGITOS} a ${CEDULA_MAX_DIGITOS} dígitos.`;
     }
 
-    if (!esCedulaValida(ci)) {
-      nuevosErrores.ci = `Ingresa la cédula de ${CEDULA_MIN_DIGITOS} a ${CEDULA_MAX_DIGITOS} dígitos del reporte.`;
+    if (!esCorreoValido(correo)) {
+      nuevosErrores.correo = "Ingresa tu correo electrónico.";
+    } else if (!esCorreoInstitucional(correo)) {
+      nuevosErrores.correo = mensajeCorreoInstitucional();
     }
 
     setErrores(nuevosErrores);
-    setReporte(null);
+    setErrorGeneral(null);
 
     if (Object.keys(nuevosErrores).length > 0) {
       const primerCampo = Object.keys(nuevosErrores)[0];
@@ -100,30 +229,14 @@ export function ConsultarView() {
       return;
     }
 
-    setConsultando(true);
+    setPaso("verificar");
+  }
 
-    try {
-      const encontrado = await buscarReporte(normalizarTicket(ticket), ci);
-
-      if (!encontrado) {
-        setErrores({
-          general:
-            "No encontramos un reporte con ese ticket y cédula. Verifica ambos datos o revisa el correo de confirmación.",
-        });
-        return;
-      }
-
-      setReporte(encontrado);
-    } catch (error) {
-      setErrores({
-        general:
-          error instanceof Error
-            ? error.message
-            : "No pudimos consultar el reporte. Intenta de nuevo en unos segundos.",
-      });
-    } finally {
-      setConsultando(false);
-    }
+  function volverADatos() {
+    setPaso("datos");
+    setVerificacion(null);
+    setReportes(null);
+    setErrorGeneral(null);
   }
 
   return (
@@ -134,260 +247,248 @@ export function ConsultarView() {
           Consulta protegida
         </span>
         <h1 className="mt-3 text-balance text-2xl font-bold tracking-tight text-slate-900 dark:text-slate-100 sm:text-3xl">
-          Consulta el estado de tu reporte
+          Consulta todos tus reportes
         </h1>
         <p className="mx-auto mt-2 max-w-xl text-pretty text-sm leading-6 text-slate-600 dark:text-slate-400">
-          Ingresa el código de ticket y la cédula con la que registraste el
-          problema. Por seguridad, ambos datos deben coincidir.
+          Ingresa tu cédula y tu correo institucional. Después confirma tu
+          identidad con la app de autenticación y verás todos los tickets
+          asociados.
         </p>
       </div>
 
-      <form
-        noValidate
-        onSubmit={handleSubmit}
-        className="mt-7 overflow-hidden rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-sm"
-      >
-        <div className="border-b border-slate-100 dark:border-slate-800 px-5 py-4 sm:px-6">
-          <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
-            Datos del reporte
-          </h2>
-          <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-            El ticket aparece en el correo de confirmación y en el modal de
-            éxito.
-          </p>
-        </div>
-
-        <div className="px-5 py-5 sm:px-6">
-          <div className="grid gap-5 sm:grid-cols-2">
-            <div>
-              <label
-                htmlFor="ticket"
-                className="mb-1.5 block text-sm font-medium text-slate-700 dark:text-slate-300"
-              >
-                Código de ticket <span className="text-rose-500 dark:text-rose-400">*</span>
-              </label>
-              <input
-                id="ticket"
-                name="ticket"
-                type="text"
-                autoComplete="off"
-                autoCapitalize="characters"
-                spellCheck={false}
-                maxLength={TICKET_MAX_LONGITUD}
-                placeholder="Ej. TK-8392012"
-                value={ticket}
-                onChange={(event) => {
-                  setTicket(
-                    event.target.value
-                      .toUpperCase()
-                      .replace(/[^A-Z0-9-]/g, "")
-                      .slice(0, TICKET_MAX_LONGITUD),
-                  );
-                  setReporte(null);
-                  limpiarError("ticket");
-                }}
-                required
-                aria-invalid={Boolean(errores.ticket)}
-                aria-describedby={errores.ticket ? "ticket-error" : undefined}
-                className={`w-full rounded-xl border bg-white dark:bg-slate-900 px-3.5 py-2.5 font-mono text-base tracking-wider text-slate-900 dark:text-slate-100 transition-colors placeholder:font-sans placeholder:tracking-normal placeholder:text-slate-500 dark:placeholder:text-slate-400 focus:outline-none focus:ring-4 sm:text-sm ${
-                  errores.ticket
-                    ? "border-rose-400 dark:border-rose-500/60 focus:border-rose-500 focus:ring-rose-500/10"
-                    : "border-slate-300 dark:border-slate-700 hover:border-slate-400 dark:hover:border-slate-500 focus:border-indigo-500 focus:ring-indigo-500/10"
-                }`}
-              />
-              {errores.ticket && (
-                <p
-                  id="ticket-error"
-                  role="alert"
-                  className="mt-1.5 flex items-start gap-1.5 text-xs font-medium text-rose-600 dark:text-rose-400"
-                >
-                  <AlertIcon className="mt-px size-3.5 shrink-0" />
-                  {errores.ticket}
-                </p>
-              )}
-            </div>
-
-            <div>
-              <label
-                htmlFor="ci"
-                className="mb-1.5 block text-sm font-medium text-slate-700 dark:text-slate-300"
-              >
-                Cédula <span className="text-rose-500 dark:text-rose-400">*</span>
-              </label>
-              <input
-                id="ci"
-                name="ci"
-                type="text"
-                inputMode="numeric"
-                autoComplete="off"
-                maxLength={CEDULA_MAX_DIGITOS}
-                placeholder="Ej. 12345678"
-                value={ci}
-                onChange={(event) => {
-                  setCi(
-                    event.target.value.replace(/\D/g, "").slice(0, CEDULA_MAX_DIGITOS),
-                  );
-                  setReporte(null);
-                  limpiarError("ci");
-                }}
-                required
-                aria-invalid={Boolean(errores.ci)}
-                aria-describedby={errores.ci ? "consulta-ci-error" : undefined}
-                className={`w-full rounded-xl border bg-white dark:bg-slate-900 px-3.5 py-2.5 text-base text-slate-900 dark:text-slate-100 transition-colors placeholder:text-slate-500 dark:placeholder:text-slate-400 focus:outline-none focus:ring-4 sm:text-sm ${
-                  errores.ci
-                    ? "border-rose-400 dark:border-rose-500/60 focus:border-rose-500 focus:ring-rose-500/10"
-                    : "border-slate-300 dark:border-slate-700 hover:border-slate-400 dark:hover:border-slate-500 focus:border-indigo-500 focus:ring-indigo-500/10"
-                }`}
-              />
-              {errores.ci && (
-                <p
-                  id="consulta-ci-error"
-                  role="alert"
-                  className="mt-1.5 flex items-start gap-1.5 text-xs font-medium text-rose-600 dark:text-rose-400"
-                >
-                  <AlertIcon className="mt-px size-3.5 shrink-0" />
-                  {errores.ci}
-                </p>
-              )}
-            </div>
-          </div>
-
-          <div className="mt-5 flex flex-col gap-3 border-t border-slate-100 dark:border-slate-800 pt-5 sm:flex-row sm:items-center sm:justify-between">
-            <p className="flex items-start gap-2 text-xs leading-5 text-slate-500 dark:text-slate-400">
-              <ShieldIcon className="mt-0.5 size-4 shrink-0 text-slate-500 dark:text-slate-400" />
-              No mostramos datos sin la cédula registrada.
+      {paso === "datos" ? (
+        <form
+          noValidate
+          onSubmit={handleSubmit}
+          className="mt-7 overflow-hidden rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-sm"
+        >
+          <div className="border-b border-slate-100 dark:border-slate-800 px-5 py-4 sm:px-6">
+            <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+              Datos del estudiante
+            </h2>
+            <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+              Usa la misma cédula y el mismo correo con los que enviaste tus
+              reportes.
             </p>
-            <button
-              type="submit"
-              disabled={consultando}
-              className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-indigo-600 px-5 py-2.5 text-sm font-semibold text-white shadow-sm transition-colors hover:bg-indigo-700 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-indigo-500/25 active:bg-indigo-800 disabled:cursor-not-allowed disabled:bg-indigo-400"
-            >
-              {consultando ? (
-                <>
-                  <span className="size-4 animate-spin rounded-full border-2 border-white/40 border-t-white" />
-                  Consultando...
-                </>
-              ) : (
-                <>
-                  <SearchIcon className="size-4" />
-                  Consultar estado
-                </>
-              )}
-            </button>
           </div>
-        </div>
-      </form>
 
-      <div aria-live="polite">
-        {errores.general && (
-          <div
-            role="alert"
-            className="mt-5 flex items-start gap-2 rounded-xl border border-rose-200 dark:border-rose-500/30 bg-rose-50 dark:bg-rose-500/10 px-4 py-3 text-sm leading-6 text-rose-700 dark:text-rose-300"
-          >
-            <AlertIcon className="mt-0.5 size-4 shrink-0" />
-            <p>{errores.general}</p>
-          </div>
-        )}
-
-        {reporte && (
-          <section
-            aria-labelledby="resultado-ticket"
-            className="animate-fade-in mt-6 overflow-hidden rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-sm"
-          >
-            <div className="flex flex-col gap-3 border-b border-slate-100 dark:border-slate-800 bg-slate-50/80 dark:bg-slate-800/60 px-5 py-4 sm:flex-row sm:items-center sm:justify-between">
-              <div className="flex items-center gap-3">
-                <span className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-indigo-600 text-white shadow-sm">
-                  <DocumentIcon className="size-5" />
-                </span>
-                <div>
-                  <p className="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                    Ticket
-                  </p>
-                  <h2
-                    id="resultado-ticket"
-                    className="font-mono text-lg font-semibold tracking-wider text-slate-900 dark:text-slate-100"
+          <div className="px-5 py-5 sm:px-6">
+            <div className="grid gap-5 sm:grid-cols-2">
+              <div>
+                <label
+                  htmlFor="ci"
+                  className="mb-1.5 block text-sm font-medium text-slate-700 dark:text-slate-300"
+                >
+                  Cédula <span className="text-rose-500 dark:text-rose-400">*</span>
+                </label>
+                <input
+                  id="ci"
+                  name="ci"
+                  type="text"
+                  inputMode="numeric"
+                  autoComplete="off"
+                  maxLength={CEDULA_MAX_DIGITOS}
+                  placeholder="Ej. 12345678"
+                  value={ci}
+                  onChange={(event) => {
+                    setCi(
+                      event.target.value
+                        .replace(/\D/g, "")
+                        .slice(0, CEDULA_MAX_DIGITOS),
+                    );
+                    limpiarError("ci");
+                  }}
+                  required
+                  aria-invalid={Boolean(errores.ci)}
+                  aria-describedby={errores.ci ? "consulta-ci-error" : undefined}
+                  className={`w-full rounded-xl border bg-white dark:bg-slate-900 px-3.5 py-2.5 text-base text-slate-900 dark:text-slate-100 transition-colors placeholder:text-slate-500 dark:placeholder:text-slate-400 focus:outline-none focus:ring-4 sm:text-sm ${
+                    errores.ci
+                      ? "border-rose-400 dark:border-rose-500/60 focus:border-rose-500 focus:ring-rose-500/10"
+                      : "border-slate-300 dark:border-slate-700 hover:border-slate-400 dark:hover:border-slate-500 focus:border-indigo-500 focus:ring-indigo-500/10"
+                  }`}
+                />
+                {errores.ci && (
+                  <p
+                    id="consulta-ci-error"
+                    role="alert"
+                    className="mt-1.5 flex items-start gap-1.5 text-xs font-medium text-rose-600 dark:text-rose-400"
                   >
-                    {reporte.ticket}
-                  </h2>
-                </div>
+                    <AlertIcon className="mt-px size-3.5 shrink-0" />
+                    {errores.ci}
+                  </p>
+                )}
               </div>
 
-              <span
-                className={`inline-flex w-fit items-center rounded-full border px-3 py-1 text-xs font-semibold ${ESTILOS_ESTADO[reporte.estado]}`}
-              >
-                {getEstadoReporteLabel(reporte.estado)}
-              </span>
+              <div>
+                <label
+                  htmlFor="correo"
+                  className="mb-1.5 block text-sm font-medium text-slate-700 dark:text-slate-300"
+                >
+                  Correo institucional <span className="text-rose-500 dark:text-rose-400">*</span>
+                </label>
+                <input
+                  id="correo"
+                  name="correo"
+                  type="email"
+                  inputMode="email"
+                  autoComplete="email"
+                  autoCapitalize="none"
+                  spellCheck={false}
+                  maxLength={254}
+                  placeholder="Ej. ana.martinez@est.ucab.edu.ve"
+                  value={correo}
+                  onChange={(event) => {
+                    setCorreo(
+                      event.target.value
+                        .toLowerCase()
+                        .replace(/\s+/g, "")
+                        .slice(0, 254),
+                    );
+                    limpiarError("correo");
+                  }}
+                  required
+                  aria-invalid={Boolean(errores.correo)}
+                  aria-describedby={errores.correo ? "consulta-correo-error" : undefined}
+                  className={`w-full rounded-xl border bg-white dark:bg-slate-900 px-3.5 py-2.5 text-base text-slate-900 dark:text-slate-100 transition-colors placeholder:text-slate-500 dark:placeholder:text-slate-400 focus:outline-none focus:ring-4 sm:text-sm ${
+                    errores.correo
+                      ? "border-rose-400 dark:border-rose-500/60 focus:border-rose-500 focus:ring-rose-500/10"
+                      : "border-slate-300 dark:border-slate-700 hover:border-slate-400 dark:hover:border-slate-500 focus:border-indigo-500 focus:ring-indigo-500/10"
+                  }`}
+                />
+                {errores.correo && (
+                  <p
+                    id="consulta-correo-error"
+                    role="alert"
+                    className="mt-1.5 flex items-start gap-1.5 text-xs font-medium text-rose-600 dark:text-rose-400"
+                  >
+                    <AlertIcon className="mt-px size-3.5 shrink-0" />
+                    {errores.correo}
+                  </p>
+                )}
+              </div>
             </div>
 
-            <dl className="grid gap-5 px-5 py-5 sm:grid-cols-2">
-              <Dato etiqueta="Materia">
-                {reporte.materiaNombre}
-                <span className="mt-0.5 block text-xs font-normal text-slate-500 dark:text-slate-400">
-                  NRC {reporte.nrc} · {reporte.materiaCodigo}
-                </span>
-              </Dato>
-              <Dato etiqueta="Tipo de error">
-                {getTipoErrorLabel(reporte.tipo_error)}
-                {reporte.tipoErrorDetalle && (
-                  <span className="mt-0.5 block break-words text-xs font-normal text-slate-500 dark:text-slate-400">
-                    {reporte.tipoErrorDetalle}
-                  </span>
-                )}
-              </Dato>
-              <Dato etiqueta="Fecha de registro">
-                {formatoFecha.format(new Date(reporte.creadoEn))}
-              </Dato>
-              <Dato etiqueta="Reportado por">
-                {reporte.nombre}
-                <span className="mt-0.5 block text-xs font-normal text-slate-500 dark:text-slate-400">
-                  CI {reporte.ci}
-                </span>
-              </Dato>
-              <Dato etiqueta="Correo">
-                <span className="break-all">{reporte.correo}</span>
-              </Dato>
-            </dl>
+            <div className="mt-5 flex flex-col gap-3 border-t border-slate-100 dark:border-slate-800 pt-5 sm:flex-row sm:items-center sm:justify-between">
+              <p className="flex items-start gap-2 text-xs leading-5 text-slate-500 dark:text-slate-400">
+                <ShieldIcon className="mt-0.5 size-4 shrink-0 text-slate-500 dark:text-slate-400" />
+                Primero confirmaremos tu identidad con la app de autenticación.
+              </p>
+              <button
+                type="submit"
+                className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-indigo-600 px-5 py-2.5 text-sm font-semibold text-white shadow-sm transition-colors hover:bg-indigo-700 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-indigo-500/25 active:bg-indigo-800"
+              >
+                <ShieldIcon className="size-4" />
+                Continuar
+              </button>
+            </div>
+          </div>
+        </form>
+      ) : (
+        <div className="mt-7 space-y-4">
+          <div className="flex flex-col gap-3 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 px-5 py-4 shadow-sm sm:flex-row sm:items-center sm:justify-between">
+            <div className="min-w-0">
+              <p className="text-xs font-medium text-slate-500 dark:text-slate-400">
+                Consultando los reportes de
+              </p>
+              <p className="mt-0.5 truncate text-sm font-semibold text-slate-900 dark:text-slate-100">
+                CI {ci} · <span className="break-all font-normal">{correo}</span>
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={volverADatos}
+              className="inline-flex min-h-9 shrink-0 items-center justify-center rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-1.5 text-xs font-semibold text-slate-700 dark:text-slate-300 transition-colors hover:bg-slate-50 dark:hover:bg-slate-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
+            >
+              Cambiar datos
+            </button>
+          </div>
 
-            {reporte.ultimaNota && (
-              <div className="border-t border-slate-100 dark:border-slate-800 px-5 py-4">
-                <div className="rounded-xl border border-indigo-100 bg-indigo-50/70 px-4 py-3 dark:border-indigo-500/30 dark:bg-indigo-500/10">
-                  <p className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-indigo-700 dark:text-indigo-300">
-                    <ChatIcon className="size-3.5" />
-                    Nota del equipo
-                  </p>
-                  <p className="mt-1 whitespace-pre-wrap break-words text-sm leading-6 text-slate-800 dark:text-slate-100">
-                    {reporte.ultimaNota.nota}
-                  </p>
-                  <p className="mt-1.5 text-xs text-slate-500 dark:text-slate-400">
-                    Resuelto el {formatoFecha.format(new Date(reporte.ultimaNota.creadoEn))}
-                  </p>
+          <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 px-5 py-5 shadow-sm sm:px-6">
+            <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+              Confirma tu identidad
+            </h2>
+            <p className="mt-1 text-xs leading-5 text-slate-500 dark:text-slate-400">
+              Abre tu app de autenticación y escribe el código de 6 dígitos para
+              la cédula <span className="font-semibold">{ci}</span>.
+            </p>
+
+            <VerificacionTotp
+              key={`${ci}:${correo}:${rondaVerificacion}`}
+              correo={correo}
+              ci={ci}
+              onVerifiedChange={setVerificacion}
+            />
+          </div>
+
+          <div aria-live="polite" className="space-y-4">
+            {consultando && (
+              <div className="flex items-center justify-center gap-2 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 px-5 py-6 text-sm text-slate-600 dark:text-slate-400 shadow-sm">
+                <span className="size-4 animate-spin rounded-full border-2 border-slate-300 border-t-indigo-600 dark:border-slate-700 dark:border-t-indigo-400" />
+                Buscando tus tickets...
+              </div>
+            )}
+
+            {errorGeneral && (
+              <div
+                role="alert"
+                className="flex items-start gap-2 rounded-xl border border-rose-200 dark:border-rose-500/30 bg-rose-50 dark:bg-rose-500/10 px-4 py-3 text-sm leading-6 text-rose-700 dark:text-rose-300"
+              >
+                <AlertIcon className="mt-0.5 size-4 shrink-0" />
+                <p>{errorGeneral}</p>
+              </div>
+            )}
+
+            {reportes && reportes.length === 0 && (
+              <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 px-6 py-10 text-center shadow-sm">
+                <span className="mx-auto flex size-12 items-center justify-center rounded-2xl bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400">
+                  <InboxIcon className="size-6" />
+                </span>
+                <h2 className="mt-4 text-base font-semibold text-slate-900 dark:text-slate-100">
+                  No encontramos reportes con esos datos
+                </h2>
+                <p className="mx-auto mt-1 max-w-md text-sm leading-6 text-slate-500 dark:text-slate-400">
+                  Revisa que el correo sea el mismo con el que enviaste el
+                  reporte. Si aún no has reportado nada, puedes hacerlo ahora.
+                </p>
+                <div className="mt-5 flex flex-col justify-center gap-3 sm:flex-row">
+                  <button
+                    type="button"
+                    onClick={volverADatos}
+                    className="inline-flex min-h-10 items-center justify-center rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-4 py-2 text-sm font-semibold text-slate-700 dark:text-slate-300 transition-colors hover:bg-slate-50 dark:hover:bg-slate-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
+                  >
+                    Cambiar datos
+                  </button>
+                  <Link
+                    href="/reportar"
+                    className="inline-flex min-h-10 items-center justify-center gap-1.5 rounded-xl bg-indigo-600 px-4 py-2 text-sm font-semibold text-white shadow-sm transition-colors hover:bg-indigo-700 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-indigo-500/25"
+                  >
+                    Reportar un problema
+                    <ArrowRightIcon className="size-4" />
+                  </Link>
                 </div>
               </div>
             )}
 
-            <div className="border-t border-slate-100 dark:border-slate-800 px-5 py-4">
-              <p className="text-xs font-medium text-slate-500 dark:text-slate-400">Motivo</p>
-              <p className="mt-1 whitespace-pre-wrap break-words text-sm leading-6 text-slate-700 dark:text-slate-300">
-                {reporte.motivo}
-              </p>
-            </div>
+            {reportes && reportes.length > 0 && (
+              <>
+                <div className="flex items-center justify-between gap-3 px-1">
+                  <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                    Tus tickets ({reportes.length})
+                  </h2>
+                  <p className="flex items-center gap-1.5 text-xs text-slate-500 dark:text-slate-400">
+                    <ShieldIcon className="size-3.5" />
+                    Identidad verificada
+                  </p>
+                </div>
 
-            <div className="flex flex-col gap-3 border-t border-slate-100 dark:border-slate-800 bg-slate-50/80 dark:bg-slate-800/60 px-5 py-4 sm:flex-row sm:items-center sm:justify-between">
-              <p className="flex items-center gap-1.5 text-xs text-slate-500 dark:text-slate-400">
-                <ShieldIcon className="size-3.5" />
-                Consulta validada con ticket y cédula.
-              </p>
-              <Link
-                href="/reportar"
-                className="inline-flex min-h-9 items-center gap-1.5 rounded-lg px-1 text-sm font-semibold text-indigo-600 transition-colors hover:text-indigo-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 dark:text-indigo-400 dark:hover:text-indigo-200"
-              >
-                Reportar otro problema
-                <ArrowRightIcon className="size-4" />
-              </Link>
-            </div>
-          </section>
-        )}
-      </div>
+                {reportes.map((reporte) => (
+                  <TarjetaReporte key={reporte.id} reporte={reporte} />
+                ))}
+              </>
+            )}
+          </div>
+        </div>
+      )}
 
       <div className="mt-8 grid gap-4 sm:grid-cols-2">
         <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 shadow-sm">
@@ -395,10 +496,11 @@ export function ConsultarView() {
             <MailIcon className="size-4" />
           </span>
           <h2 className="mt-3 text-sm font-semibold text-slate-900 dark:text-slate-100">
-            ¿Dónde está mi ticket?
+            Todos tus tickets en un solo lugar
           </h2>
           <p className="mt-1 text-xs leading-5 text-slate-500 dark:text-slate-400">
-            Se muestra al enviar el reporte y se envía al correo registrado.
+            Al verificar tu identidad verás todos los reportes asociados a tu
+            cédula y correo, sin necesidad de recordar cada ticket.
           </p>
         </div>
 
@@ -411,14 +513,13 @@ export function ConsultarView() {
           </h2>
           <p className="mt-1 text-xs leading-5 text-slate-500 dark:text-slate-400">
             Pendiente de revisión → En revisión → Resuelto. Puedes volver a
-            consultar este ticket cuando quieras.
+            consultar tus tickets cuando quieras.
           </p>
         </div>
       </div>
 
       <p className="mt-6 text-center text-xs leading-5 text-slate-500 dark:text-slate-400">
-        La consulta se valida en el servidor: el ticket y la cédula deben
-        coincidir.
+        La consulta se valida en el servidor con tu app de autenticación.
       </p>
     </div>
   );

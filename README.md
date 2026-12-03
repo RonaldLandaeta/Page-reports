@@ -68,7 +68,8 @@ Malla curricular ── vive en el repositorio (lib/materias), nunca en Supabase
     horas (así `FING-02002` y `TELE-02002` son reportes distintos).
   - Máximo 10 reportes por cédula por día calendario (`America/Caracas`).
 - **Ticket único** `TK-XXXXXXX` (7 dígitos) generado por la API.
-- **Consulta protegida** por ticket + cédula, sin revelar cuál dato falló.
+- **Consulta protegida** por cédula + correo + app TOTP: muestra todos los
+  tickets asociados a la cédula, sin revelar datos sin verificar identidad.
 - **Correo de confirmación** con el ticket (best-effort: si falla, el reporte
   ya quedó registrado).
 - **Chatbot interactivo** con el mismo flujo y las mismas reglas que el
@@ -124,7 +125,7 @@ La aplicación fue desarrollada desde cero para reemplazar procesos legados de a
 | :--- | :--- |
 | **Portal Principal (`/`)** | Punto de entrada intuitivo con acceso rápido a reporte y consulta. |
 | **Módulo de Reporte (`/reportar`)** | Selección entre formulario estructurado o asistente virtual (Chatbot). |
-| **Módulo de Consulta (`/consultar`)** | Rastreador público de estatus de solicitudes mediante ticket asignado. |
+| **Módulo de Consulta (`/consultar`)** | Lista todos los tickets de una cédula tras verificar cédula, correo y app TOTP. |
 | **Panel Administrativo (`/admin`)** | Consola privada para la gestión, resolución y descarga de incidencias. |
 
 ---
@@ -148,7 +149,7 @@ Si deseas clonar y probar la aplicación en un entorno local:
 | `POST` | `/api/verificacion/confirmar`    | Confirma el primer TOTP y devuelve el token firmado.          |
 | `POST` | `/api/verificacion/validar`      | Valida un TOTP y devuelve el token firmado.                   |
 | `POST` | `/api/reportes`                  | Crea el reporte (exige token de verificación).                |
-| `POST` | `/api/reportes/consultar`        | Consulta por ticket + cédula (POST evita la CI en logs/URL).  |
+| `POST` | `/api/reportes/consultar`        | Lista los tickets de una cédula + correo con token TOTP.       |
 | `POST` | `/api/admin/login`               | Valida correo y contraseña; devuelve el token previo al TOTP. |
 | `POST` | `/api/admin/totp/enrolar`        | Devuelve el QR para el primer inicio de sesión del admin.     |
 | `POST` | `/api/admin/totp/confirmar`      | Confirma el primer TOTP y crea la cookie de sesión.           |
@@ -364,8 +365,9 @@ completo. Es idempotente.
 - **Un correo institucional solo puede quedar vinculado a una cédula**: se
   comprueba al validar el TOTP y otra vez, de forma atómica, en
   `crear_reporte`.
-- Consulta por ticket + cédula: máximo 10 consultas fallidas por IP y 20 por
-  cédula cada 15 min; el correo se devuelve enmascarado.
+- Consulta por cédula + correo: exige un token TOTP válido emitido para esa
+  cédula y ese correo; además se limita a 10 consultas fallidas por IP y 20 por
+  cédula cada 15 min.
 - Login de `/admin`: máximo 10 intentos fallidos por IP y 5 por correo cada
   15 min (el bloqueo por correo frena ataques distribuidos; también permite
   bloquear una cuenta a propósito, decisión aceptada). El TOTP es obligatorio y

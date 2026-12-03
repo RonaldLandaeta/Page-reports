@@ -520,7 +520,7 @@ async function procesar(
               ticket: resultado.reporte.ticket,
             },
             {
-              texto: `Guárdalo para consultar el estado en «Consultar un ticket». Te enviamos una confirmación a ${correo}.`,
+              texto: `Guárdalo como referencia. Para verlo junto a tus demás tickets, entra en «Consultar mis tickets» con tu cédula y correo. Te enviamos una confirmación a ${correo}.`,
             },
             { texto: REINICIO },
           ],

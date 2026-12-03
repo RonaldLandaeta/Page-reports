@@ -46,7 +46,7 @@ const PASOS = [
   {
     titulo: "Recibe tu ticket",
     descripcion:
-      "Obtén un código único y consulta el estado con tu ticket y cédula.",
+      "Obtén un código único y consulta todos tus tickets con tu cédula y correo.",
   },
 ];
 
@@ -94,7 +94,7 @@ export default function HomePage() {
                 className="inline-flex items-center justify-center gap-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-5 py-3 text-sm font-semibold text-slate-700 dark:text-slate-300 transition-colors hover:bg-slate-50 dark:hover:bg-slate-800 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-slate-500/15"
               >
                 <SearchIcon className="size-4" />
-                Consultar mi ticket
+                Consultar mis tickets
               </Link>
             </div>
 
@@ -191,11 +191,11 @@ export default function HomePage() {
             <SearchIcon className="size-5" />
           </span>
           <h2 className="mt-4 text-lg font-semibold tracking-tight text-slate-900 dark:text-slate-100">
-            Consultar mi ticket
+            Consultar mis tickets
           </h2>
           <p className="mt-1.5 text-sm leading-6 text-slate-500 dark:text-slate-400">
-            Revisa el estado de un reporte anterior con el código de ticket y
-            tu cédula registrada.
+            Verifica tu identidad con tu cédula y correo institucional para ver
+            todos tus reportes anteriores en un solo lugar.
           </p>
           <span className="mt-4 inline-flex items-center gap-1.5 text-sm font-semibold text-indigo-600 dark:text-indigo-400">
             Buscar reporte
