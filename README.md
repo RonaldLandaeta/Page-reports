@@ -62,7 +62,9 @@ Malla curricular ── vive en el repositorio (lib/materias), nunca en Supabase
   para reiniciar una app perdida. Después solo necesita el código de su app para
   reportar. Si pierde el teléfono, el panel ofrece **«Reiniciar mi app»**: un
   administrador genera un código de reinicio (que invalida la app anterior) y el
-  estudiante vincula una nueva.
+  estudiante vincula una nueva. La verificación exitosa se reutiliza durante la
+  sesión del navegador (sessionStorage) para reportar y consultar sin volver a
+  escribir el código, hasta que el token expire o se cierre la pestaña.
 - **Reglas de negocio en el servidor**:
   - Duplicado con la misma cédula + `materia_codigo` + tipo de error en 24
     horas (así `FING-02002` y `TELE-02002` son reportes distintos).

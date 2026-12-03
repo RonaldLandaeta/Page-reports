@@ -13,6 +13,7 @@ import {
 import { CONFIG } from "@/lib/config";
 import type { Materia } from "@/lib/materias";
 import type { PerfilAlumno, Reporte, TipoError } from "@/lib/types";
+import { tokenVigente, olvidarVerificacionSesion } from "@/lib/verificacion-cliente";
 import {
   CEDULA_MAX_DIGITOS,
   CEDULA_MIN_DIGITOS,
@@ -98,18 +99,7 @@ function Requerido() {
 
 /** Lee la expiración del token firmado (no valida la firma en el cliente). */
 function verificacionVigente(verificacion: VerificacionAprobada): boolean {
-  try {
-    const [cuerpo] = verificacion.token.split(".");
-    if (!cuerpo) return false;
-
-    const base64 = cuerpo.replace(/-/g, "+").replace(/_/g, "/");
-    const relleno = base64.padEnd(Math.ceil(base64.length / 4) * 4, "=");
-    const payload = JSON.parse(atob(relleno)) as { e?: unknown };
-
-    return typeof payload.e === "number" && payload.e * 1000 > Date.now();
-  } catch {
-    return false;
-  }
+  return tokenVigente(verificacion.token);
 }
 
 function claseControl(invalido: boolean): string {
@@ -151,6 +141,7 @@ export function FormularioTradicional({
   const [reporteCreado, setReporteCreado] = useState<Reporte | null>(null);
   const [verificacion, setVerificacion] =
     useState<VerificacionAprobada | null>(null);
+  const [rondaVerificacion, setRondaVerificacion] = useState(0);
   const [errorEnvio, setErrorEnvio] = useState<string | null>(null);
   const [enviando, setEnviando] = useState(false);
   const [mostrarResumen, setMostrarResumen] = useState(false);
@@ -226,7 +217,12 @@ export function FormularioTradicional({
       nuevosErrores.correo = "Ingresa un correo electrónico válido.";
     } else if (!esCorreoInstitucional(correo)) {
       nuevosErrores.correo = mensajeCorreoInstitucional();
-    } else if (verificacion?.correo !== correo || verificacion.ci !== ci) {
+    } else if (
+      !verificacion ||
+      verificacion.correo !== correo ||
+      verificacion.ci !== ci ||
+      !tokenVigente(verificacion.token)
+    ) {
       nuevosErrores.correo =
         "Verifica tu identidad con la app de autenticación antes de enviar el reporte.";
     }
@@ -312,6 +308,12 @@ export function FormularioTradicional({
       });
 
       if (!resultado.ok) {
+        if (resultado.codigo === "verificacion") {
+          olvidarVerificacionSesion();
+          setVerificacion(null);
+          setRondaVerificacion((ronda) => ronda + 1);
+        }
+
         setErrorEnvio(
           resultado.ticket
             ? `${resultado.mensaje} Tu ticket anterior es ${resultado.ticket}.`
@@ -343,6 +345,12 @@ export function FormularioTradicional({
   }
 
   const catalogoVacio = materias.length === 0;
+
+  const verificacionInicial =
+    verificacion !== null &&
+    verificacion.correo === formulario.correo.trim().toLowerCase() &&
+    verificacion.ci === formulario.ci.trim() &&
+    tokenVigente(verificacion.token);
 
   function cerrarModalExito() {
     setReporteCreado(null);
@@ -590,14 +598,10 @@ export function FormularioTradicional({
             esCorreoInstitucional(formulario.correo) &&
             esCedulaValida(formulario.ci) && (
             <VerificacionTotp
-              key={`${formulario.correo}|${formulario.ci}`}
+              key={`${formulario.correo}|${formulario.ci}|${rondaVerificacion}`}
               correo={formulario.correo}
               ci={formulario.ci.trim()}
-              verificadaInicialmente={
-                verificacion?.correo ===
-                  formulario.correo.trim().toLowerCase() &&
-                verificacion.ci === formulario.ci.trim()
-              }
+              verificadaInicialmente={verificacionInicial}
               onVerifiedChange={manejarVerificacion}
             />
           )}

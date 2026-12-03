@@ -1,9 +1,13 @@
 "use client";
 
-import { useEffect, useState, type KeyboardEvent } from "react";
+import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 
 import { ErrorApi, postJson } from "@/lib/api-cliente";
 import { CONFIG } from "@/lib/config";
+import {
+  guardarVerificacionSesion,
+  verificacionPara,
+} from "@/lib/verificacion-cliente";
 
 import { CheckIcon, CopyIcon, ShieldIcon } from "./icons";
 
@@ -59,9 +63,27 @@ export function VerificacionTotp({
   const [ocupado, setOcupado] = useState(false);
   const [copiado, setCopiado] = useState(false);
 
+  // El callback cambia en cada render del padre; la ref evita reiniciar el
+  // efecto de comprobación (y repetir la verificación en bucle).
+  const alVerificar = useRef(onVerifiedChange);
+
+  useEffect(() => {
+    alVerificar.current = onVerifiedChange;
+  }, [onVerifiedChange]);
+
   // Al cambiar de cédula se vuelve a preguntar si ya tiene app vinculada.
   useEffect(() => {
     if (verificadaInicialmente) return;
+
+    // Si ya se verificó en esta sesión con la misma cédula y correo, se
+    // reutiliza el token: no hace falta pedir el código otra vez.
+    const deSesion = verificacionPara(correo, ci);
+
+    if (deSesion) {
+      setVista("verificado");
+      alVerificar.current(deSesion);
+      return;
+    }
 
     let vigente = true;
 
@@ -86,7 +108,7 @@ export function VerificacionTotp({
     return () => {
       vigente = false;
     };
-  }, [ci, verificadaInicialmente]);
+  }, [ci, correo, verificadaInicialmente]);
 
   async function enrolar() {
     if (ocupado) return;
@@ -129,17 +151,26 @@ export function VerificacionTotp({
     const enrolamiento = vista === "escanear";
 
     try {
+      const ciNormalizada = ci.trim();
+
       const resultado = await postJson<{ token: string }>(
         enrolamiento
           ? "/api/verificacion/confirmar"
           : "/api/verificacion/validar",
-        { ci, correo: normalizado, codigo },
+        { ci: ciNormalizada, correo: normalizado, codigo },
       );
 
+      const aprobada = {
+        correo: normalizado,
+        ci: ciNormalizada,
+        token: resultado.token,
+      };
+
+      guardarVerificacionSesion(aprobada);
       setVista("verificado");
       setCodigo("");
       setDatosQr(null);
-      onVerifiedChange({ correo: normalizado, ci, token: resultado.token });
+      alVerificar.current(aprobada);
     } catch (fallo) {
       setError(
         fallo instanceof ErrorApi

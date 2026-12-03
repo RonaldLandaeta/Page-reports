@@ -28,6 +28,10 @@ import {
 } from "@/lib/materias/buscar";
 import type { NuevoReporteInput, TipoError } from "@/lib/types";
 import {
+  guardarVerificacionSesion,
+  verificacionPara,
+} from "@/lib/verificacion-cliente";
+import {
   CEDULA_MAX_DIGITOS,
   CEDULA_MIN_DIGITOS,
   DETALLE_ERROR_MAX,
@@ -247,15 +251,29 @@ async function procesar(
         return bloqueo("Perdí tu cédula. Empecemos de nuevo.");
       }
 
+      datos.correo = correo;
+      datos.verificacionToken = undefined;
+      datos.enrolamientoPendiente = false;
+
+      // Si ya se verificó en esta sesión con la misma cédula y correo, se
+      // reutiliza el token y no se vuelve a pedir el código.
+      const deSesion = verificacionPara(correo, datos.ci);
+
+      if (deSesion) {
+        datos.verificacionToken = deSesion.token;
+        return avanzar("nrc", [
+          {
+            texto:
+              "Ya verificaste tu identidad en esta sesión. Continuemos con el reporte.",
+          },
+        ]);
+      }
+
       try {
         const { estado } = await postJson<{ estado: string }>(
           "/api/verificacion/estado",
           { ci: datos.ci },
         );
-
-        datos.correo = correo;
-        datos.verificacionToken = undefined;
-        datos.enrolamientoPendiente = false;
 
         if (estado === "activo") {
           return avanzar("verificacion", [
@@ -380,6 +398,7 @@ async function procesar(
 
         datos.verificacionToken = token;
         datos.enrolamientoPendiente = false;
+        guardarVerificacionSesion({ correo, ci: datos.ci, token });
         return avanzar("nrc", [{ texto: "Identidad verificada correctamente." }]);
       } catch (error) {
         return rechazo(

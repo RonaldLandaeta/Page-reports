@@ -22,6 +22,7 @@ import { useReportes } from "@/context/ReportesContext";
 import { ErrorApi } from "@/lib/api-cliente";
 import { getEstadoReporteLabel, getTipoErrorLabel } from "@/lib/catalogos";
 import type { EstadoReporte, Reporte } from "@/lib/types";
+import { olvidarVerificacionSesion } from "@/lib/verificacion-cliente";
 import {
   CEDULA_MAX_DIGITOS,
   CEDULA_MIN_DIGITOS,
@@ -178,6 +179,7 @@ export function ConsultarView() {
         if (!vigente) return;
 
         if (error instanceof ErrorApi && error.codigo === "verificacion") {
+          olvidarVerificacionSesion();
           setVerificacion(null);
           setRondaVerificacion((ronda) => ronda + 1);
         }
