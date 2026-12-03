@@ -10,6 +10,7 @@ import {
 } from "@/lib/catalogos";
 import { postJson } from "@/lib/api-cliente";
 import { CONFIG } from "@/lib/config";
+import { listarMaterias } from "@/lib/materias";
 import type { EstadoReporte, EventoReporte, Reporte } from "@/lib/types";
 
 import { ChevronDownIcon } from "@/components/icons";
@@ -106,6 +107,7 @@ export function AdminView({
   const [total, setTotal] = useState(0);
   const [llegadaDisponible, setLlegadaDisponible] = useState(true);
   const [estado, setEstado] = useState<"" | EstadoReporte>("");
+  const [materia, setMateria] = useState("");
   const [q, setQ] = useState("");
   const [cargando, setCargando] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -132,6 +134,7 @@ export function AdminView({
 
     const parametros = new URLSearchParams();
     if (estado) parametros.set("estado", estado);
+    if (materia) parametros.set("materia", materia);
     if (q.trim()) parametros.set("q", q.trim());
 
     try {
@@ -158,7 +161,7 @@ export function AdminView({
     } finally {
       setCargando(false);
     }
-  }, [estado, q, irAlLogin]);
+  }, [estado, materia, q, irAlLogin]);
 
   useEffect(() => {
     const espera = window.setTimeout(() => void cargar(), 250);
@@ -286,6 +289,37 @@ export function AdminView({
   const todosContraidos =
     grupos.length > 0 && grupos.every((grupo) => contraidos.has(grupo.ci));
 
+  /**
+   * Materias para el filtro: la malla local completa (así el selector no
+   * cambia al filtrar) más cualquier materia antigua que solo aparezca en los
+   * reportes cargados.
+   */
+  const opcionesMateria = useMemo(() => {
+    const mapa = new Map<string, { codigo: string; nombre: string; nrc: string }>();
+
+    for (const m of listarMaterias()) {
+      mapa.set(m.codigo, { codigo: m.codigo, nombre: m.nombre, nrc: m.nrc });
+    }
+
+    for (const r of reportes) {
+      if (!mapa.has(r.materiaCodigo)) {
+        mapa.set(r.materiaCodigo, {
+          codigo: r.materiaCodigo,
+          nombre: r.materiaNombre,
+          nrc: r.nrc,
+        });
+      }
+    }
+
+    return [...mapa.values()].sort((a, b) =>
+      a.nombre.localeCompare(b.nombre, "es"),
+    );
+  }, [reportes]);
+
+  const materiaSeleccionada = opcionesMateria.find(
+    (opcion) => opcion.codigo === materia,
+  );
+
   function alternarContraido(ci: string) {
     setContraidos((previa) => {
       const siguiente = new Set(previa);
@@ -322,7 +356,7 @@ export function AdminView({
               llegadaDesde: modo.desde,
               llegadaHasta: modo.hasta,
             }
-          : { accion: "descargar", formato, estado, q: q.trim() };
+          : { accion: "descargar", formato, estado, materia, q: q.trim() };
 
       const respuesta = await fetch("/api/admin/reportes", {
         method: "POST",
@@ -447,6 +481,20 @@ export function AdminView({
         <input type="search" value={q} onChange={(e) => setQ(e.target.value)}
           placeholder="Buscar por ticket, cédula, NRC o código" aria-label="Buscar reportes"
           className={`${campo} min-w-0 flex-1`} />
+        <select value={materia} onChange={(e) => setMateria(e.target.value)}
+          aria-label="Filtrar por materia"
+          title={materiaSeleccionada ? `Código ${materiaSeleccionada.codigo}` : undefined}
+          className={`${campo} min-w-0 sm:max-w-xs`}>
+          <option value="">Todas las materias</option>
+          {materia && !materiaSeleccionada && (
+            <option value={materia}>{materia}</option>
+          )}
+          {opcionesMateria.map((m) => (
+            <option key={m.codigo} value={m.codigo}>
+              {m.nombre} · NRC {m.nrc}
+            </option>
+          ))}
+        </select>
         <select value={estado} onChange={(e) => setEstado(e.target.value as "" | EstadoReporte)}
           aria-label="Filtrar por estado" className={campo}>
           <option value="">Todos los estados</option>
@@ -508,7 +556,7 @@ export function AdminView({
         }`}>
           {rangoLote.trim() && !rangoLoteValido
             ? "Escribe un rango válido de números de llegada, por ejemplo 1-10."
-            : "El lote descarga los reportes de las cédulas con número de llegada en el rango (ignora el buscador y el filtro). Al descargar, los «Pendiente de revisión» pasan a «En revisión»."}
+            : "El lote descarga los reportes de las cédulas con número de llegada en el rango (ignora el buscador, el estado y la materia). «Descargar todos» respeta los tres filtros. Al descargar, los «Pendiente de revisión» pasan a «En revisión»."}
         </p>
       </section>
 
@@ -529,7 +577,11 @@ export function AdminView({
         <p className="text-xs text-slate-500 dark:text-slate-400" aria-live="polite">
           {cargando
             ? "Cargando..."
-            : `Mostrando ${reportes.length} de ${total} reporte(s) en ${grupos.length} cédula(s) (los 200 más recientes)`}
+            : `Mostrando ${reportes.length} de ${total} reporte(s) en ${grupos.length} cédula(s)${
+                materiaSeleccionada
+                  ? ` de ${materiaSeleccionada.nombre} (${materiaSeleccionada.codigo})`
+                  : ""
+              } (los 200 más recientes)`}
         </p>
         {grupos.length > 0 && (
           <button

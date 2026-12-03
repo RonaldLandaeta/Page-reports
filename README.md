@@ -222,7 +222,10 @@ tipos se ignora).
 6. Lotes: marca reportes y pásalos de estado juntos. Para descargar (CSV para
    Excel o JSON para app_ingresos) escribe un rango de números de llegada
    (p. ej. `1-10`, que incluye todas las cédulas con llegada 1 a 10) o descarga
-   todo lo que cumpla el filtro (hasta 5000). Al descargar, los «Pendiente de
+   todo lo que cumpla el filtro (hasta 5000). El buscador, el estado y la
+   **materia** se combinan: el selector de materia usa el código único de la
+   malla (muestra nombre y NRC) y «Descargar todos» baja solo esa materia. El
+   lote por llegada ignora esos tres filtros. Al descargar, los «Pendiente de
    revisión» pasan a «En revisión».
 7. Auditoría: cada intento de login queda en `public.admin_intentos` (correo,
    IP hasheada, motivo, incluido `mfa_requerido` y `mfa_fallido`) y cada cambio

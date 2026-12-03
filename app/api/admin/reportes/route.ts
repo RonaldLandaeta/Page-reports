@@ -40,15 +40,32 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 interface Filtros {
   estado: string;
   q: string;
+  /** Código exacto de la malla («FING-02002»); vacío = todas las materias. */
+  materia: string;
   ids?: string[];
   /** Cédulas incluidas en el lote de descarga. */
   cis?: string[];
 }
 
-function filtrosDeTexto(estado: unknown, q: unknown): Pick<Filtros, "estado" | "q"> {
+/** Código de materia seguro para PostgREST; ignora cualquier otro valor. */
+function leerMateria(valor: unknown): string {
+  const codigo = (typeof valor === "string" ? valor : "")
+    .trim()
+    .toUpperCase()
+    .slice(0, 40);
+
+  return /^[A-Z0-9-]+$/.test(codigo) ? codigo : "";
+}
+
+function filtrosDeTexto(
+  estado: unknown,
+  q: unknown,
+  materia: unknown,
+): Pick<Filtros, "estado" | "q" | "materia"> {
   return {
     estado: typeof estado === "string" ? estado : "",
     q: quitarPrefijoLlegada((typeof q === "string" ? q : "").trim().slice(0, 40)),
+    materia: leerMateria(materia),
   };
 }
 
@@ -143,6 +160,7 @@ function consultaReportes(filtros: Filtros, desde: number, hasta: number) {
   if (filtros.ids) consulta = consulta.in("id", filtros.ids);
   if (filtros.cis) consulta = consulta.in("ci", filtros.cis);
   if (esEstadoReporte(filtros.estado)) consulta = consulta.eq("estado", filtros.estado);
+  if (filtros.materia) consulta = consulta.eq("materia_codigo", filtros.materia);
 
   const seguro = filtros.q.replace(/[^A-Za-z0-9-]/g, "");
   if (seguro) {
@@ -286,7 +304,11 @@ export async function GET(request: Request) {
     if (!admin) return respuestaError("verificacion", "Sesión no válida.", 401);
 
     const parametros = new URL(request.url).searchParams;
-    const filtros = filtrosDeTexto(parametros.get("estado"), parametros.get("q"));
+    const filtros = filtrosDeTexto(
+      parametros.get("estado"),
+      parametros.get("q"),
+      parametros.get("materia"),
+    );
 
     const { data, count, error } = await consultaReportes(filtros, 0, LIMITE_LISTA - 1);
 
@@ -329,11 +351,11 @@ export async function GET(request: Request) {
  * Acciones por lote:
  *  - { accion: "estado", ids, estado, nota? }
  *  - { accion: "descargar", formato: "csv" | "json",
- *      ids? | estado?, q? | llegadaDesde, llegadaHasta }
+ *      ids? | estado?, q?, materia? | llegadaDesde, llegadaHasta }
  *    El formato "json" produce el datos.json de app_ingresos
  *    ({ estudiantes, reportes }); "csv" es la hoja completa para Excel.
  *    El lote por llegada descarga todas las cédulas cuyo número de llegada
- *    cae en el rango e ignora el buscador y el filtro de estado.
+ *    cae en el rango e ignora el buscador, el estado y la materia.
  *    Al descargar, los «pendiente» pasan a «en-revision» (queda en el historial).
  */
 export async function POST(request: Request) {
@@ -403,11 +425,11 @@ export async function POST(request: Request) {
         cis = lote.cis;
       }
 
-      // El lote ignora el buscador y el filtro de estado: «1-10» siempre
+      // El lote ignora el buscador, el estado y la materia: «1-10» siempre
       // significa los reportes de las cédulas con llegada 1 a 10.
       const filtros: Filtros = porLote
-        ? { estado: "", q: "", cis }
-        : { ...filtrosDeTexto(cuerpo?.estado, cuerpo?.q), ids };
+        ? { estado: "", q: "", materia: "", cis }
+        : { ...filtrosDeTexto(cuerpo?.estado, cuerpo?.q, cuerpo?.materia), ids };
 
       const { reportes, hayMas } = await recolectarParaDescarga(filtros);
 
